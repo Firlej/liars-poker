@@ -40,7 +40,7 @@ WHOLE_EN = (
 WHOLE_PL = ("cipa", "ciota", "fiut", "szmata")
 ANYWHERE = ANYWHERE_EN + ANYWHERE_PL
 WHOLE_WORDS = WHOLE_EN + WHOLE_PL
-ALLOWED = ("scunthorpe", "penistone", "swank", "shiitake", "matsushita")
+ALLOWED = ("scunthorpe", "penistone", "swank", "shiitake", "matsushita", "shuja", "pornchai")
 
 #: Look-alikes people use to slip past filters.
 LOOK_ALIKES = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b",
@@ -84,11 +84,30 @@ def set_custom(words: Iterable[Tuple[str, bool]]) -> None:
     _custom_whole = _either(w for w, whole in words if whole)
 
 
+def _glued_hit(words: List[str], anywhere: re.Pattern) -> bool:
+    """Whether an *anywhere* word shows up in the words glued together ("f.u.c.k").
+    A hit that starts partway into a word of 3+ letters and runs on into the next
+    word only exists because of the gluing ("Hans Hitchcock"), so it doesn't count."""
+    text = "".join(words)
+    word_at, start = [], 0
+    for word in words:
+        word_at += [(start, start + len(word))] * len(word)
+        start += len(word)
+    for i in range(len(text)):
+        hit = anywhere.match(text, i)
+        if not hit:
+            continue
+        begin, end = word_at[i]
+        if not (i > begin and end - begin >= 3 and hit.end() > end):
+            return True
+    return False
+
+
 def _hits(name: str, anywhere: Optional[re.Pattern], whole: Optional[re.Pattern]) -> bool:
     plain = _plain(name)
     words = [w for w in re.split(r"[^a-z]+", plain) if w]
     letters = "".join(words)
-    if anywhere and anywhere.search(_ALLOWED.sub("", letters)):
+    if anywhere and _glued_hit([w for w in (_ALLOWED.sub("", w) for w in words) if w], anywhere):
         return True
     return bool(whole) and any(whole.fullmatch(w) for w in [*words, letters])
 

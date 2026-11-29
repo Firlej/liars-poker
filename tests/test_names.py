@@ -7,6 +7,7 @@ from server.rooms import Lobby, LobbyError
 @pytest.mark.parametrize("name", [
     "fuck", "F.U.C.K", "fuuuck", "a$$", "sh1t", "Kurwa", "kurrrwa", "Chuj", "ASS", "a s s",
     "dick", "KYS", "N1gga", "Pizda", "spierdalaj", "Hitler88", "kill yourself", "Jebać",
+    "f uck", "fu ck", "Jo Shitty", "big shit",
 ])
 def test_offensive_names_are_refused(name):
     assert not is_allowed(name)
@@ -15,7 +16,8 @@ def test_offensive_names_are_refused(name):
 @pytest.mark.parametrize("name", [
     "Cassandra", "Scunthorpe", "Hancock", "Dickens", "As", "Kasia_77", "Assassin", "therapist",
     "grapes", "torpedo", "Peacock", "Swanky", "Shiitake", "Nigel", "Niger", "Michał", "AceHunter",
-    "Analyst", "Pedal", "Raccoon", "Player", "Bluffotron",
+    "Analyst", "Pedal", "Raccoon", "Player", "Bluffotron", "Hans Hitchcock", "Hans Hit", "Shuja",
+    "Pornchai",
 ])
 def test_normal_names_pass(name):
     assert is_allowed(name)

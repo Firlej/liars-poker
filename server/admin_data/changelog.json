@@ -1,13 +1,15 @@
 {
   "note": "Written by hand from the git history of the app and the server. Newest first. kind: new | better | fix. area: app | server.",
-  "updated": "2026-11-28",
+  "updated": "2026-11-29",
   "releases": [
     {
-      "version": "Next",
-      "date": null,
-      "title": "Training, a fuller profile, and safer names",
-      "status": "unreleased",
+      "version": "1.4.0",
+      "date": "2026-11-29",
+      "title": "Training, a new home screen, and safer names",
+      "status": "released",
       "items": [
+        {"kind": "new", "area": "app", "text": "New home screen: a big Create room card, and tiles for Training, Join with code and Watch bots", "date": "2026-11-28"},
+        {"kind": "new", "area": "app", "text": "A \"now playing\" bar above the tabs takes you back to a game you are still in", "date": "2026-11-28"},
         {"kind": "new", "area": "app", "text": "Training: play against bots on your phone, with no turn timer", "date": "2026-11-26"},
         {"kind": "new", "area": "app", "text": "Profile: play style map, key numbers and a full statistics page", "date": "2026-11-26"},
         {"kind": "new", "area": "app", "text": "Pick the side margins yourself: 0, 4, 8, 12 or 16", "date": "2026-11-26"},
