@@ -278,14 +278,33 @@
   }
 
   // ----- the frame ----------------------------------------------------------
-  function render() {
-    if (state.login) return renderLogin();
+  // The last frame drawn, without its "Updated 3s ago" label, and a counter for holdHeight.
+  let lastFrame = '';
+  let frameNo = 0;
+  const UPDATED_RE = /<span class="updated" data-updated>[\s\S]*?<\/span>[^<]*<\/span>/g;
+
+  /** The 10-second refresh redraws the page. Keep its height until new images have loaded,
+   *  so the page never gets shorter for a moment and the browser doesn't jump to the top. */
+  function holdHeight(height) {
+    const mine = ++frameNo;
+    app.style.minHeight = `${height}px`;
+    return () => {
+      const waiting = [...app.querySelectorAll('img')].filter((img) => !img.complete)
+        .map((img) => new Promise((done) => { img.addEventListener('load', done); img.addEventListener('error', done); }));
+      const release = () => { if (mine === frameNo) app.style.minHeight = ''; };
+      Promise.race([Promise.all(waiting), new Promise((done) => setTimeout(done, 3000))])
+        .then(() => requestAnimationFrame(release));
+    };
+  }
+
+  function render(quiet = false) {
+    if (state.login) { lastFrame = ''; return renderLogin(); }
     const focus = document.activeElement?.id;
     const caret = document.activeElement?.selectionStart;
     const scrolls = [...document.querySelectorAll('[data-keep-scroll]')].map((el) => [el.dataset.keepScroll, el.scrollTop]);
     const page = PAGES.find((p) => p[0] === state.page);
     const body = state.data ? PAGE_RENDER[state.page](state.data) : `<div class="empty">${state.failed ? 'Could not load. Retrying…' : 'Loading…'}</div>`;
-    app.innerHTML = `
+    const html = `
       <div class="shell">
         ${sidebar()}
         <main class="main">
@@ -300,9 +319,18 @@
       ${tabbar()}
       ${state.page === 'games' && state.sheet ? gameSheet() : ''}
       ${state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : ''}`;
+    // Nothing new since the last refresh: leave the page alone (the label updates itself).
+    const frame = html.replace(UPDATED_RE, '');
+    if (quiet && frame === lastFrame) return;
+    lastFrame = frame;
+    const top = window.scrollY;
+    const drawn = holdHeight(app.offsetHeight);
+    app.innerHTML = html;
+    window.scrollTo(0, top);
+    drawn();
     if (focus) {
       const el = document.getElementById(focus);
-      if (el) { el.focus(); if (caret != null && el.setSelectionRange) el.setSelectionRange(caret, caret); }
+      if (el) { el.focus({ preventScroll: true }); if (caret != null && el.setSelectionRange) el.setSelectionRange(caret, caret); }
     }
     for (const [key, top] of scrolls) {
       const el = document.querySelector(`[data-keep-scroll="${key}"]`);
