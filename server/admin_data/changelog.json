@@ -1,7 +1,27 @@
 {
   "note": "Written by hand from the git history of the app and the server. Newest first. kind: new | better | fix. area: app | server.",
-  "updated": "2026-11-29",
+  "updated": "2026-12-05",
   "releases": [
+    {
+      "version": "1.5.0",
+      "date": "2026-12-05",
+      "title": "3D emoji, a Settings page, and rules at a glance",
+      "status": "released",
+      "items": [
+        {"kind": "new", "area": "app", "text": "3D emoji for avatars, reactions and rank badges: 76 avatars in five tabs", "date": "2026-12-04"},
+        {"kind": "new", "area": "app", "text": "Settings page, opened from the profile and the home menu, and a Settings sheet inside a game", "date": "2026-12-05"},
+        {"kind": "new", "area": "app", "text": "Rules at a glance: a short sheet with your turn, checks, the bet picker and all eleven hands", "date": "2026-12-05"},
+        {"kind": "new", "area": "app", "text": "Experimental table: a bet picker you swipe through, one card at a time", "date": "2026-12-05"},
+        {"kind": "new", "area": "app", "text": "How to play: a fifth practice hand that teaches two-tap bets", "date": "2026-12-05"},
+        {"kind": "new", "area": "app", "text": "Credits page", "date": "2026-12-04"},
+        {"kind": "better", "area": "app", "text": "Livelier name and picture editor, also opened by tapping your name on the home screen", "date": "2026-12-04"},
+        {"kind": "better", "area": "app", "text": "Dark mode is pure black by default", "date": "2026-12-05"},
+        {"kind": "better", "area": "app", "text": "Side margins are now simply normal or small", "date": "2026-12-05"},
+        {"kind": "better", "area": "app", "text": "No more accounts: an old sign-in becomes your player name", "date": "2026-12-05"},
+        {"kind": "fix", "area": "app", "text": "Edit profile stays clear of the notch when the keyboard opens", "date": "2026-12-04"},
+        {"kind": "fix", "area": "app", "text": "No \"your seat is kept\" for tables you only watch", "date": "2026-11-29"}
+      ]
+    },
     {
       "version": "1.4.0",
       "date": "2026-11-29",
