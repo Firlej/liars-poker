@@ -1,13 +1,20 @@
 {
   "note": "Written by hand from the git history of the app and the server. Newest first. kind: new | better | fix. area: app | server.",
-  "updated": "2026-12-05",
+  "updated": "2026-12-06",
   "releases": [
     {
       "version": "1.5.0",
-      "date": "2026-12-05",
-      "title": "3D emoji, a Settings page, and rules at a glance",
+      "date": "2026-12-06",
+      "title": "Play with one tap, 3D emoji, and a Settings page",
       "status": "released",
       "items": [
+        {"kind": "new", "area": "app", "text": "Play: one tap seats you at a public table of 4, with bots in the empty seats", "date": "2026-12-06"},
+        {"kind": "new", "area": "server", "text": "Public tables: a person who joins takes over a bot at the next deal, and a bot takes over for someone who leaves", "date": "2026-12-06"},
+        {"kind": "better", "area": "app", "text": "Home: Play, Private room and Join with code; the room list is gone and Watch bots play moved to Settings", "date": "2026-12-06"},
+        {"kind": "better", "area": "app", "text": "Every seat shows the player's picture and name; bots always show the robot", "date": "2026-12-06"},
+        {"kind": "better", "area": "app", "text": "Public tables count down to the next game on their own", "date": "2026-12-06"},
+        {"kind": "better", "area": "server", "text": "Bots think for 1 to 2.6 seconds, like people do", "date": "2026-12-06"},
+        {"kind": "fix", "area": "app", "text": "Reaction bubbles have no tail and are no longer cut off", "date": "2026-12-06"},
         {"kind": "new", "area": "app", "text": "3D emoji for avatars, reactions and rank badges: 76 avatars in five tabs", "date": "2026-12-04"},
         {"kind": "new", "area": "app", "text": "Settings page, opened from the profile and the home menu, and a Settings sheet inside a game", "date": "2026-12-05"},
         {"kind": "new", "area": "app", "text": "Rules at a glance: a short sheet with your turn, checks, the bet picker and all eleven hands", "date": "2026-12-05"},
