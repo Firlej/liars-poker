@@ -280,7 +280,7 @@ class GameServer:
             now = self.clock()
             token = auth.get("token")
             new_player = not (isinstance(token, str) and token in self.lobby.by_token)
-            profile = self.lobby.hello(token, auth.get("name"), now)
+            profile = self.lobby.hello(token, auth.get("name"), now, avatar=auth.get("avatar"))
             if not self.player_sids.get(profile.id):
                 self.session_started[profile.id] = now
                 self.lobby.record("session_start", now, player=profile.id, new=new_player,
@@ -361,6 +361,14 @@ class GameServer:
             profile = self.lobby.rename(pid, data.get("name"), now)
             return ok(name=profile.name)
 
+        def set_avatar(sid, pid, data, now):
+            profile = self.lobby.set_avatar(pid, data.get("avatar"), now)
+            return ok(avatar=profile.avatar)
+
+        def play(sid, pid, data, now):
+            room = self.lobby.play(pid, now)
+            return ok(room_id=room.id, state=self.lobby.snapshot(room, pid, now))
+
         def create_room(sid, pid, data, now):
             room = self.lobby.create_room(pid, now)
             return ok(room_id=room.id, state=self.lobby.snapshot(room, pid, now))
@@ -415,6 +423,7 @@ class GameServer:
 
         for name, fn in {
             "rooms": rooms, "unwatch_rooms": unwatch_rooms, "set_name": set_name,
+            "set_avatar": set_avatar, "play": play,
             "create_room": create_room, "join_room": join_room, "leave_room": leave_room,
             "sync": sync, "act": act, "kick": kick, "ping": ping, "watch_bots": watch_bots,
             "set_max_hand": set_max_hand, "react": react, "report_player": report_player,
