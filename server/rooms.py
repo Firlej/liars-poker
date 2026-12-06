@@ -22,13 +22,23 @@ from typing import Dict, List, Optional, Tuple
 from . import bots, names, rules
 from .engine import BETTING, OVER, REVEAL, Game, GameError, Settings
 
-#: Seconds a bot "thinks" before moving, so humans can follow.
-BOT_DELAY = 1.4
+#: Seconds a bot "thinks" before moving: a different pause each turn, so it
+#: reads like someone deciding and humans can follow.
+BOT_DELAY = (1.0, 2.6)
 #: Reveal shown for this long before the next deal when no connected human needs to confirm.
 UNATTENDED_REVEAL = 4.0
 #: A finished bot match starts again after this long.
 AUTOPLAY_RESTART_AFTER = 8.0
 MAX_BOTS_MATCH = 8
+#: Seats at a public table (the "Play" button). Seats nobody holds go to bots,
+#: and a person who joins takes over a bot's seat.
+PUBLIC_TABLE_SIZE = 4
+#: A finished public game starts the next one after this long (time for the
+#: last reveal and a look at who won).
+PUBLIC_RESTART_AFTER = 12.0
+#: Kept for bots only, so a robot never passes for a person.
+BOT_AVATAR = "🤖"
+AVATAR_LIMIT = 16
 #: Bot strength, weakest first. Every bot today plays the same way, so all are "easy".
 BOT_LEVELS = ("easy", "medium", "hard")
 BOT_LEVEL = "easy"
@@ -98,6 +108,15 @@ REPORT_NOTE_LIMIT = 300
 DEFAULT_NAME = "Player"
 
 
+def clean_avatar(raw: object) -> Optional[str]:
+    """An emoji from the app's picker, or None. Letters and the bots' robot are refused."""
+    if not isinstance(raw, str) or not 0 < len(raw) <= AVATAR_LIMIT or raw == BOT_AVATAR:
+        return None
+    if any(ord(ch) < 0x2000 or not ch.isprintable() and ch not in "\u200d\ufe0f" for ch in raw):
+        return None
+    return raw
+
+
 def clean_name(raw: object) -> str:
     name = raw if isinstance(raw, str) else ""
     name = " ".join("".join(ch for ch in name if ch.isprintable()).split())
@@ -117,6 +136,8 @@ class Profile:
     locked_at: Optional[float] = None
     #: Names the admin took away from this player; the app may keep sending them.
     banned_names: List[str] = field(default_factory=list)
+    #: The emoji the player picked in the app, shown at the table. None: the app's default.
+    avatar: Optional[str] = None
 
 
 @dataclass
@@ -150,6 +171,11 @@ class Room:
     idle_since: Optional[float] = None
     #: Bot match: restarts by itself after each game.
     autoplay: bool = False
+    #: A table the server seats people at ("Play"): bots hold the empty seats,
+    #: games follow one another, and nobody hosts.
+    public: bool = False
+    #: When the current bot turn ends: (turn_seq, time).
+    bot_due: Optional[Tuple[int, float]] = None
     finished_at: Optional[float] = None
     #: When the current game started, for the stats.
     game_started_at: Optional[float] = None
@@ -186,6 +212,8 @@ class LobbyError(GameError):
 class Lobby:
     def __init__(self, rng: Optional[random.Random] = None):
         self.rng = rng or random.Random()
+        #: Only for how long bots think, so pacing never changes what tests deal.
+        self.pace = random.Random(1) if rng is not None else random.Random()
         self.profiles: Dict[str, Profile] = {}
         self.by_token: Dict[str, str] = {}
         self.rooms: Dict[str, Room] = {}
@@ -316,7 +344,7 @@ class Lobby:
 
     # ----- identity ------------------------------------------------------
 
-    def hello(self, token: object, name: object, now: float) -> Profile:
+    def hello(self, token: object, name: object, now: float, avatar: object = None) -> Profile:
         """Find the player for ``token`` or register a new one."""
         pid = self.by_token.get(token) if isinstance(token, str) else None
         profile = self.profiles.get(pid) if pid else None
@@ -332,7 +360,23 @@ class Lobby:
             profile.name = wanted
         if not allowed:
             self._refuse(profile.id, wanted, now)
+        if clean_avatar(avatar):
+            self.set_avatar(profile.id, avatar, now)
         self.dirty.add("profiles")
+        return profile
+
+    def set_avatar(self, pid: str, avatar: object, now: float) -> Profile:
+        """The picture others see at the table. Anything not an emoji is ignored."""
+        profile = self._profile(pid)
+        picked = clean_avatar(avatar)
+        if picked is None:
+            raise LobbyError("bad_avatar")
+        if picked != profile.avatar:
+            profile.avatar = picked
+            room = self.rooms.get(profile.room_id or "")
+            if room and pid in room.members:
+                room.touch()
+            self.dirty.add("profiles")
         return profile
 
     def _banned(self, profile: Profile, name: str) -> bool:
@@ -430,7 +474,8 @@ class Lobby:
         return profile
 
     def _require_host(self, room: Room, pid: str) -> None:
-        if room.host_id != pid:
+        # A public table runs itself: nobody starts games, adds bots or removes people.
+        if room.host_id != pid or room.public:
             raise LobbyError("not_host")
 
     def _require_not_playing(self, room: Room) -> None:
@@ -446,15 +491,106 @@ class Lobby:
             n += 1
         return f"{name[:NAME_LIMIT - 3]} {n}"
 
-    def create_room(self, pid: str, now: float, bot_match: bool = False) -> Room:
+    def create_room(self, pid: str, now: float, bot_match: bool = False, public: bool = False) -> Room:
         profile = self._profile(pid)
         self.leave(pid, now)
-        room = Room(id=self._new_room_id(), name=self._new_room_name(), host_id=pid, created_at=now)
+        room = Room(id=self._new_room_id(), name=self._new_room_name(), host_id=pid, created_at=now,
+                    public=public)
         self.rooms[room.id] = room
         self._add_member(room, profile, now)
         self.list_version += 1
-        self.record("room_created", now, player=pid, room=room.id, bot_match=bot_match)
+        self.record("room_created", now, player=pid, room=room.id, bot_match=bot_match, public=public)
         return room
+
+    # ----- public tables ("Play") ------------------------------------------
+
+    def play(self, pid: str, now: float) -> Room:
+        """Seat the player at a public table, at once. Tables with people at them
+        fill up first, so people end up playing together; with none to join, a
+        new table starts with bots in the other seats."""
+        profile = self._profile(pid)
+        current = self.rooms.get(profile.room_id or "")
+        if current is not None and current.public and pid in current.members:
+            return current
+        best, best_key = None, None
+        for room in self.rooms.values():
+            if not room.public or len(room.humans()) >= PUBLIC_TABLE_SIZE:
+                continue
+            here = sum(1 for m in room.humans() if self.is_connected(m.id))
+            # A seat to take now (or the next game soon) beats waiting for a game to end.
+            key = (self._bot_seat_free(room), here, -room.created_at)
+            if best_key is None or key > best_key:
+                best, best_key = room, key
+        if best is not None:
+            self.leave(pid, now)
+            self._add_member(best, profile, now)
+            self.record("public_join", now, player=pid, room=best.id, humans=len(best.humans()))
+            return best
+        room = self.create_room(pid, now, public=True)
+        self._fill_public(room, now)
+        self._start(room, now)
+        return room
+
+    def _bot_seat_free(self, room: Room) -> bool:
+        """Someone joining now gets a seat at the next deal (or the next game)."""
+        game = room.game
+        if game is None or game.phase == OVER:
+            return True
+        return any(s.id in room.bot_ids for s in game.alive())
+
+    def _fill_public(self, room: Room, now: float) -> None:
+        """Seat the people who are here (away ones watch) and bring the table to
+        its size with bots, before a game starts."""
+        for member in room.humans():
+            here = self.is_connected(member.id)
+            if member.role == "player" and not here:
+                member.role = "spectator"
+                room.seats.remove(member.id)
+            elif member.role == "spectator" and here and len(room.seats) < rules.MAX_PLAYERS:
+                member.role = "player"
+                room.seats.append(member.id)
+        bots = [pid for pid in room.seats if pid in room.bot_ids]
+        while len(room.seats) > PUBLIC_TABLE_SIZE and bots:
+            self._remove_member(room, bots.pop(), now, "left")
+        while len(room.seats) < PUBLIC_TABLE_SIZE:
+            self._new_bot(room, now)
+        room.touch()
+
+    def _take_bot_seats(self, room: Room, now: float) -> None:
+        """People waiting at a public table take over bots' seats as they are,
+        cards and all, at the start of a deal. Each gets the bot with the fewest
+        cards, so nobody sits down one loss from going out."""
+        game = room.game
+        if not room.public or game is None or game.phase != BETTING:
+            return
+        for member in list(room.humans()):
+            if member.role != "spectator" or not self.is_connected(member.id) or game.seat(member.id):
+                continue
+            bots = [s for s in game.alive() if s.id in room.bot_ids]
+            if not bots:
+                return
+            bot = min(bots, key=lambda s: s.cards)
+            self._swap_seat(room, bot.id, member.id, now)
+
+    def _swap_seat(self, room: Room, old: str, new: str, now: float) -> None:
+        """``new`` (a member already) takes over ``old``'s seat in the running game."""
+        room.game.replace_player(old, new)
+        room.seats = [new if pid == old else pid for pid in room.seats]
+        if new not in room.seats:
+            room.seats.append(new)
+        room.members[new].role = "player"
+        room.moves.pop(old, None)
+        if old in room.bot_ids:
+            room.members.pop(old, None)
+            room.bot_ids.discard(old)
+        elif old in room.members:
+            room.members[old].role = "spectator"
+            if old in room.seats:
+                room.seats.remove(old)
+        self._log(room, now, "seat_taken", new, replaces=room.names.get(old, "Someone"),
+                  by_bot=new in room.bot_ids)
+        room.touch()
+        self.list_version += 1
 
     def join_room(self, pid: str, room_id: object, now: float) -> Room:
         profile = self._profile(pid)
@@ -500,7 +636,12 @@ class Lobby:
         return room
 
     def _remove_member(self, room: Room, pid: str, now: float, reason: str) -> None:
-        if room.game is not None and room.game.seat(pid) is not None:
+        seat = room.game.seat(pid) if room.game is not None else None
+        if seat is not None and room.public and pid not in room.bot_ids and not seat.out \
+                and room.game.phase != OVER and room.humans() != [room.members.get(pid)]:
+            # The game goes on for the others: a bot plays this seat from here.
+            self._swap_seat(room, pid, self._new_bot(room, now, seated=False).id, now)
+        elif seat is not None:
             room.game.remove(pid, now, reason="kicked" if reason == "kicked" else "left")
             self._drain(room, now)
         room.members.pop(pid, None)
@@ -546,7 +687,12 @@ class Lobby:
         self._require_not_playing(room)
         if len(room.seats) >= rules.MAX_PLAYERS:
             raise LobbyError("room_full")
-        taken = {m.name for m in room.members.values()}
+        return self._new_bot(room, now)
+
+    def _new_bot(self, room: Room, now: float, seated: bool = True) -> Member:
+        """A bot joins the room: in the next game's seating, or (``seated=False``)
+        to take over a seat in the running game."""
+        taken = {m.name for m in room.members.values()} | set(room.names.values())
         free = [name for name in BOT_NAMES if name not in taken]
         if free:
             name = self.rng.choice(free)
@@ -559,8 +705,9 @@ class Lobby:
         room.members[bot.id] = bot
         room.names[bot.id] = bot.name
         room.bot_ids.add(bot.id)
-        room.seats.append(bot.id)
-        self._log(room, now, "player_joined", bot.id, role="player")
+        if seated:
+            room.seats.append(bot.id)
+            self._log(room, now, "player_joined", bot.id, role="player")
         room.touch()
         self.list_version += 1
         return bot
@@ -677,6 +824,7 @@ class Lobby:
         if len(seats) < 2:
             raise LobbyError("not_enough_players")
         room.finished_at = None
+        room.bot_due = None
         room.game = Game(seats, now, rng=random.Random(self.rng.random()), settings=room.settings, start=False)
         room.games_played += 1
         room.game_started_at = now
@@ -685,7 +833,7 @@ class Lobby:
         room.deal_seen, room.out_order, room.last_moves = 0, [], []
         bots_n = sum(1 for pid in seats if pid in room.bot_ids)
         self.record("game_start", now, room=room.id, game=self._game_key(room), table=room.name,
-                    humans=len(seats) - bots_n, bots=bots_n, bot_match=room.autoplay,
+                    humans=len(seats) - bots_n, bots=bots_n, bot_match=room.autoplay, public=room.public,
                     bot_level=self._bot_level(room, seats), max_hand=room.game.settings.max_hand)
         self._log(room, now, "game_start", None, players=list(seats), max_hand=room.game.settings.max_hand)
         room.game._start_deal(now)
@@ -771,7 +919,11 @@ class Lobby:
             away = now - profile.disconnected_at
             game = room.game
             seated_alive = game is not None and game.phase != OVER and game.seat(member.id) and not game.seat(member.id).out
-            if seated_alive and away >= FORFEIT_AFTER:
+            if seated_alive and away >= FORFEIT_AFTER and room.public and len(room.humans()) > 1:
+                # A bot plays on for them; back in time, they take a bot's seat again.
+                self._log(room, now, "player_timed_out", member.id)
+                self._swap_seat(room, member.id, self._new_bot(room, now, seated=False).id, now)
+            elif seated_alive and away >= FORFEIT_AFTER:
                 game.remove(member.id, now, reason="left")
                 self._log(room, now, "player_timed_out", member.id)
                 self._drain(room, now)
@@ -791,17 +943,25 @@ class Lobby:
             return
 
         game = room.game
-        if game is not None and game.phase == OVER and room.autoplay:
+        if game is not None and game.phase == OVER and (room.autoplay or room.public):
             if room.finished_at is None:
                 room.finished_at = now
-            elif now - room.finished_at >= AUTOPLAY_RESTART_AFTER:
+                room.touch()  # the app counts down to the next game
+            elif room.public and not any(self.is_connected(m.id) for m in room.humans()):
+                pass  # nobody to play for: wait until someone is back
+            elif now - room.finished_at >= self._restart_after(room):
+                if room.public:
+                    self._fill_public(room, now)
                 self._start(room, now)
             return
         if game is None or game.phase == OVER:
             return
 
-        if game.phase == BETTING and game.current_id in room.bot_ids and now >= game.turn_started_at + BOT_DELAY:
-            self._bot_move(room, game.current_id, now)
+        if game.phase == BETTING and game.current_id in room.bot_ids:
+            if room.bot_due is None or room.bot_due[0] != game.turn_seq:
+                room.bot_due = (game.turn_seq, game.turn_started_at + self.pace.uniform(*BOT_DELAY))
+            if now >= room.bot_due[1]:
+                self._bot_move(room, game.current_id, now)
             return
 
         if game.phase == REVEAL and self._maybe_advance_reveal(room, now):
@@ -811,6 +971,10 @@ class Lobby:
         if game.timeout(now):
             self._drain(room, now)
             room.touch()
+
+    @staticmethod
+    def _restart_after(room: Room) -> float:
+        return AUTOPLAY_RESTART_AFTER if room.autoplay else PUBLIC_RESTART_AFTER
 
     def _maybe_advance_reveal(self, room: Room, now: float) -> bool:
         game = room.game
@@ -867,23 +1031,27 @@ class Lobby:
         issues = room.game.problems()
         if issues:
             self._problem(room, "invariant", "; ".join(issues))
+        new_deal = False
         for event in room.game.drain_events():
             self._count(room, event)
             event = dict(event)
             type_ = event.pop("type")
+            new_deal = new_deal or type_ == "new_deal"
             pid = event.pop("player_id", None) or event.get("starter_id") or event.get("loser_id")
             self._log(room, now, type_, pid, **event)
             if type_ == "game_won":
                 self.list_version += 1
                 self._record_game_end(room, now, finished=True)
+        if new_deal and room.public:
+            self._take_bot_seats(room, now)
 
     # ----- views ---------------------------------------------------------
 
     def room_list(self) -> List[dict]:
         out = []
         for room in self.rooms.values():
-            if room.autoplay:
-                continue  # bot matches are private to whoever started them
+            if room.autoplay or room.public:
+                continue  # bot matches are private; the server seats people at public tables
             host = room.members.get(room.host_id)
             out.append({
                 "id": room.id, "name": room.name, "creator": host.name if host else "",
@@ -892,6 +1060,12 @@ class Lobby:
                 "spectatorCount": len([m for m in room.members.values() if m.role == "spectator"]),
             })
         return out
+
+    def avatar_of(self, room: Room, pid: str) -> Optional[str]:
+        if pid in room.bot_ids or (pid.startswith("b_") and pid not in self.profiles):
+            return BOT_AVATAR
+        profile = self.profiles.get(pid)
+        return profile.avatar if profile else None
 
     def snapshot(self, room: Room, viewer: str, now: float) -> dict:
         game = room.game
@@ -905,6 +1079,7 @@ class Lobby:
                 "id": pid,
                 "name": room.names.get(pid, "Someone"),
                 "is_bot": pid in room.bot_ids,
+                "avatar": self.avatar_of(room, pid),
                 "present": member is not None,
                 "connected": pid in room.bot_ids or self.is_connected(pid),
                 "cards": seat.cards if seat else 1,
@@ -913,7 +1088,8 @@ class Lobby:
                 "last_bet": seat.last_bet if seat and room.status == "playing" else None,
                 "ready": bool(game and pid in game.ready),
             })
-        spectators = [{"id": m.id, "name": m.name, "connected": self.is_connected(m.id)}
+        spectators = [{"id": m.id, "name": m.name, "connected": self.is_connected(m.id),
+                       "avatar": self.avatar_of(room, m.id)}
                       for m in room.members.values() if m.role == "spectator"]
         seated = len(room.seats)
         next_limit = {
@@ -931,8 +1107,13 @@ class Lobby:
                      # The limit of the game on screen, or of the next one in the lobby.
                      "max_hand": game.settings.max_hand if game else next_limit["value"],
                      "hand_limit": next_limit,
-                     "games_played": room.games_played, "autoplay": room.autoplay},
-            "me": {"id": viewer, "role": me.role if me else "spectator", "is_host": room.host_id == viewer},
+                     "games_played": room.games_played, "autoplay": room.autoplay,
+                     "public": room.public,
+                     # A public table's next game, while this one shows as finished.
+                     "next_game_at": int((room.finished_at + self._restart_after(room)) * 1000)
+                     if room.public and room.status == "finished" and room.finished_at is not None else None},
+            "me": {"id": viewer, "role": me.role if me else "spectator",
+                   "is_host": room.host_id == viewer and not room.public},
             "players": players,
             "spectators": spectators,
             "game": None,
@@ -943,7 +1124,9 @@ class Lobby:
             if room.status == "finished":
                 # Show the final table, not the lobby seating.
                 snap["final"] = [{"id": s.id, "name": room.names.get(s.id, "Someone"), "cards": s.cards,
-                                  "out": s.out, "out_reason": s.out_reason} for s in game.seats]
+                                  "out": s.out, "out_reason": s.out_reason,
+                                  "is_bot": s.id.startswith("b_"), "avatar": self.avatar_of(room, s.id)}
+                                 for s in game.seats]
             my_seat = final_seats.get(viewer)
             snap["game"] = {
                 "deal_no": game.deal_no,
@@ -978,6 +1161,7 @@ class Lobby:
             "seats": room.seats, "game": room.game.to_dict() if room.game else None,
             "names": room.names, "bot_ids": sorted(room.bot_ids), "log": room.log, "log_seq": room.log_seq,
             "version": room.version, "games_played": room.games_played, "autoplay": room.autoplay,
+            "public": room.public, "finished_at": room.finished_at,
             "game_started_at": room.game_started_at, "tally": room.tally, "deal_bets": room.deal_bets,
             "pending_check": room.pending_check, "deal_seen": room.deal_seen, "out_order": room.out_order,
             "last_moves": room.last_moves,
@@ -996,6 +1180,9 @@ class Lobby:
         room.log, room.log_seq = list(d["log"]), d["log_seq"]
         room.version, room.games_played = d["version"] + 1, d.get("games_played", 0)
         room.autoplay = d.get("autoplay", False)
+        room.public = d.get("public", False)
+        if d.get("finished_at") is not None:
+            room.finished_at = d["finished_at"] + max(0.0, now - d.get("saved_at", now))
         room.game_started_at = d.get("game_started_at")
         room.tally = d.get("tally") or {}
         room.deal_bets = d.get("deal_bets") or []
@@ -1014,7 +1201,8 @@ class Lobby:
 
     def profile_to_dict(self, p: Profile) -> dict:
         return {"id": p.id, "token": p.token, "name": p.name, "room_id": p.room_id,
-                "locked": p.locked, "locked_at": p.locked_at, "banned_names": p.banned_names}
+                "locked": p.locked, "locked_at": p.locked_at, "banned_names": p.banned_names,
+                "avatar": p.avatar}
 
     def restore(self, profiles: List[dict], rooms: List[dict], now: float) -> None:
         for d in profiles:
@@ -1022,7 +1210,8 @@ class Lobby:
             name = d["name"] if names.is_allowed(d["name"]) else DEFAULT_NAME
             p = Profile(id=d["id"], token=d["token"], name=name, room_id=d.get("room_id"),
                         connected=False, disconnected_at=now, locked=bool(d.get("locked")),
-                        locked_at=d.get("locked_at"), banned_names=list(d.get("banned_names") or []))
+                        locked_at=d.get("locked_at"), banned_names=list(d.get("banned_names") or []),
+                        avatar=clean_avatar(d.get("avatar")))
             self.profiles[p.id] = p
             self.by_token[p.token] = p.id
         for d in rooms:

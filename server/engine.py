@@ -284,6 +284,26 @@ class Game:
         elif self.phase == REVEAL and self.starter == index:
             self.starter = self._next_alive(index)
 
+    def replace_player(self, old: str, new: str) -> None:
+        """Someone else takes over a seat as it is: its cards, its hand and its
+        place in turn (a person sitting in for a bot, or a bot for someone who left)."""
+        seat = self.seat(old)
+        if seat is None or self.seat(new) is not None:
+            raise GameError("not_in_game")
+        seat.id = new
+        for bet in self.bets:
+            if bet["player_id"] == old:
+                bet["player_id"] = new
+        if self.reveal:
+            for key in ("checker_id", "bettor_id", "loser_id"):
+                if self.reveal.get(key) == old:
+                    self.reveal[key] = new
+            self.reveal["hands"] = {new if pid == old else pid: hand for pid, hand in self.reveal["hands"].items()}
+        self.ready.discard(old)
+        if self.winner == old:
+            self.winner = new
+        self.turn_seq += 1
+
     def _finish_if_won(self, now: float) -> bool:
         alive = self.alive()
         if len(alive) > 1:
