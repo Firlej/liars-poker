@@ -1,7 +1,26 @@
 {
   "note": "Written by hand from the git history of the app and the server. Newest first. kind: new | better | fix. area: app | server.",
-  "updated": "2026-12-06",
+  "updated": "2026-12-10",
   "releases": [
+    {
+      "version": "1.6.0",
+      "date": "2026-12-10",
+      "title": "Moving emoji, share your stats, and invites that open the app",
+      "status": "in_review",
+      "items": [
+        {"kind": "new", "area": "app", "text": "Reaction emoji move (Fluent Emoji Animated), and the robot's mouth moves when a bot bets", "date": "2026-12-10"},
+        {"kind": "new", "area": "app", "text": "Share button in every stat drawer: one sentence with your numbers and a link to the game", "date": "2026-12-10"},
+        {"kind": "new", "area": "app", "text": "Home shows a button to go back into a friends' room you just left", "date": "2026-12-10"},
+        {"kind": "new", "area": "app", "text": "Invite players during a game from the menu, with the room code and QR", "date": "2026-12-10"},
+        {"kind": "better", "area": "app", "text": "Invite links and QR codes open the installed app (iOS associated domain, Android app link)", "date": "2026-12-10"},
+        {"kind": "better", "area": "app", "text": "Statistics count up and fill in when the page opens", "date": "2026-12-10"},
+        {"kind": "better", "area": "app", "text": "Profile pages (Settings, Stats, Cards, Emotes, Credits) open as sheets", "date": "2026-12-10"},
+        {"kind": "better", "area": "app", "text": "Bottom tabs blur the page under them, with new home and profile icons", "date": "2026-12-10"},
+        {"kind": "better", "area": "app", "text": "Text reactions cut to six: Nice bluff!, Liar!, That was close!, Hurry up!, Oops, Loser!", "date": "2026-12-10"},
+        {"kind": "fix", "area": "app", "text": "The reaction panel's close button stays visible with the hand list under the buttons", "date": "2026-12-10"},
+        {"kind": "fix", "area": "app", "text": "Card suits on the website are drawn as shapes, so browsers no longer show them tiny", "date": "2026-12-10"}
+      ]
+    },
     {
       "version": "1.5.0",
       "date": "2026-12-06",
